@@ -251,6 +251,21 @@ public final class DisplayGuardEngine {
         apply(uuid: display.uuid, displayID: display.displayID, retrain: false, label: "user selected \(mode)", completion: completion)
     }
 
+    /// The user picked a resolution: keep the target refresh rate when this size
+    /// offers it (else the current one, else the highest available).
+    public func selectResolution(_ option: ResolutionOption, for display: ExternalDisplay, completion: ((ReconcileReport) -> Void)? = nil) throws {
+        let preferred = config.target(forUUID: display.uuid)?.refreshRate ?? backend.currentMode(of: display.displayID)?.refreshRate
+        guard let mode = option.mode(preferring: preferred) else {
+            throw DisplayGuardError.backend("no mode offered for \(option.label)")
+        }
+        try selectMode(mode, for: display, completion: completion)
+    }
+
+    /// The user picked a refresh rate: the resolution stays as it is.
+    public func selectRefresh(_ option: RefreshRateOption, for display: ExternalDisplay, completion: ((ReconcileReport) -> Void)? = nil) throws {
+        try selectMode(option.mode, for: display, completion: completion)
+    }
+
     /// The user picked a color encoding: same order as `selectMode`.
     public func selectColor(_ color: ColorMode, for display: ExternalDisplay, completion: ((ReconcileReport) -> Void)? = nil) throws {
         try updateTarget(for: display) { target in

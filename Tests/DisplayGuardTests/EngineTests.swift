@@ -61,6 +61,34 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(backend.calls.filter { $0.hasPrefix("setMode") }, ["setMode 1 2560x1440@60"])
     }
 
+    func testResolutionAndRefreshAreChosenIndependently() throws {
+        backend.add(1, uuid: Fixture.directUUID)
+        try makeEngine(Fixture.config([Fixture.target()]))
+        func option(hidpi: Bool, width: Int) throws -> ResolutionOption {
+            try XCTUnwrap(ModeGrouping.groups(modes: Fixture.modes, current: nil, target: nil, showAll: true)
+                .flatMap(\.options).first { $0.isHiDPI == hidpi && $0.width == width })
+        }
+
+        // New size, same rate: 75 Hz target is kept.
+        try engine.selectResolution(option(hidpi: false, width: 2560), for: display1)
+        XCTAssertEqual(backend.states[1]?.mode, Fixture.native75)
+
+        // New rate, same size.
+        let sixty = try XCTUnwrap(RefreshRateOptions.options(for: option(hidpi: false, width: 2560), current: nil, target: nil).first { $0.rate == 60 })
+        try engine.selectRefresh(sixty, for: display1)
+        XCTAssertEqual(backend.states[1]?.mode, Fixture.native60)
+        XCTAssertEqual(engine.config.target(forUUID: Fixture.directUUID)?.refreshRate, 60)
+        XCTAssertEqual(engine.config.target(forUUID: Fixture.directUUID)?.hidpi, false)
+
+        // A size without 60 Hz falls back to its highest rate.
+        try engine.selectResolution(option(hidpi: true, width: 1280), for: display1)
+        XCTAssertEqual(backend.states[1]?.mode, Fixture.hidpi720)
+        let saved = try XCTUnwrap(try onDisk().target(forUUID: Fixture.directUUID))
+        XCTAssertEqual([saved.width, saved.height], [1280, 720])
+        XCTAssertTrue(saved.hidpi)
+        XCTAssertEqual(saved.refreshRate, 75)
+    }
+
     func testUserColorSelectionUpdatesTargetAndApplies() throws {
         backend.add(1, uuid: Fixture.directUUID)
         try makeEngine(Fixture.config([Fixture.target()]))
@@ -324,9 +352,9 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(model.setRetryDelays(text: "2, 5"))
         XCTAssertEqual(model.retryDelays, [2, 5])
 
-        XCTAssertEqual(model.configuredDisplays.map(\.presence), [.online])
+        XCTAssertEqual(model.settingsRows.map(\.presence), [.online])
         model.removeDisplay(uuid: Fixture.directUUID)
-        XCTAssertEqual(model.configuredDisplays, [])
+        XCTAssertEqual(model.settingsRows.map(\.isConfigured), [false], "still listed as an unguarded online display")
         XCTAssertEqual(model.cards.first?.health, .unconfigured)
     }
 }

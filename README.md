@@ -31,8 +31,10 @@ Existing tools reapply settings when you open them, but they miss hotplug timing
 
 ## Features
 
-- **Menu bar app.** Shows each external display's state. You can change the resolution and color mode from the panel, pause guarding, recalibrate immediately, and read recent logs.
-- **Settings window.** A native Settings window for language, auto-guard, retry delays, per-display options, and quick access to the config and log files.
+- **Menu bar app.** Shows each external display's state. From the panel you can change the resolution, refresh rate and color mode, pause guarding, recalibrate immediately, and read recent logs.
+- **Separate resolution and refresh rate.** The resolution menu lists each resolution once (no duplicates per refresh rate) and shows a short list of common scaling steps by default, with **Show All Modes** for the rest. A separate Hz menu lists the refresh rates available at the chosen resolution.
+- **Settings window.** A native Settings window with the same per-display controls as the panel (resolution, refresh rate, color mode, color link retrain), plus language, auto guard, retry delays, per-display guard options, HiDPI overrides, and quick access to the config and log files.
+- **Built-in HiDPI override.** Turns on the standard HiDPI steps for a monitor, adds custom HiDPI resolutions, or removes the override, from Settings or with `display-guard hidpi`. See [Built-in HiDPI Override](#built-in-hidpi-override).
 - **Localization.** English, 简体中文 and 日本語. The language follows the system by default (anything else falls back to English) and can be switched in Settings with immediate effect.
 - **Hidden HiDPI modes.** When the public CoreGraphics API stops listing a scaled HiDPI mode, DisplayGuard finds it in the CGS mode table and switches back to it, so you do not need to replug the cable.
 - **RGB full range.** Sets the CADisplay color encoding (`RGBFullRange`, 8-bit, SDR) and verifies that it took effect.
@@ -54,11 +56,30 @@ This builds both executables, installs `/Applications/DisplayGuard.app` and `~/.
 
 Set each display to the mode you want in System Settings before the first install, because `init` records whatever mode each display is in at that moment. You can change the targets later from the panel.
 
-## 2K HiDPI Prerequisites
+## Built-in HiDPI Override
 
-macOS does not offer a HiDPI ("Retina") mode for most 2560×1440 monitors, so the 5120×2880 backing mode that makes 1440p look sharp is normally unavailable. To get it, a display override that adds scaled resolutions for your monitor must already exist under `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-<vendor>/DisplayProductID-<product>`. You can write the override plist yourself or generate it with a third-party HiDPI tool; reconnect the display or restart afterwards so macOS picks it up.
+macOS does not offer a HiDPI ("Retina") mode for most 2560×1440 monitors, so the 5120×2880 backing mode that makes 1440p look sharp is normally unavailable. macOS adds such modes only when a display override exists at `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-<vendor>/DisplayProductID-<product>`.
 
-DisplayGuard does **not** create or modify overrides; it never writes to `/Library/Displays/`. Its job starts once the mode exists: it keeps the display in that mode and brings it back when macOS later hides it from the public mode list (see [Hidden HiDPI modes](#architecture--design-notes)). Without an override, you can still use DisplayGuard for refresh rate, color encoding and any HiDPI modes that macOS already offers.
+DisplayGuard can manage that override for you, in **Settings → Displays → HiDPI Override** or with the CLI:
+
+```bash
+display-guard hidpi status                     # override path and installed HiDPI resolutions per display
+display-guard hidpi enable --dry-run           # preview the standard steps (e.g. 2560×1440, 2304×1296, 2048×1152, 1920×1080, …)
+display-guard hidpi enable                     # install them; existing entries are kept
+display-guard hidpi add 2240x1260              # add a custom logical HiDPI resolution
+display-guard hidpi disable                    # remove this monitor's override file
+```
+
+- **Which displays.** Without `--uuid`, `hidpi` acts on every online external display. The override belongs to a monitor *model* (vendor and product ID), so several displays of the same model are handled once.
+- **Standard steps** are 100, 90, 80, 75, 62.5 and 50% of the panel's native width, keeping its aspect ratio (for a 2560×1440 panel: 2560×1440, 2304×1296, 2048×1152, 1920×1080, 1600×900, 1280×720). `enable` merges them into an existing override and keeps all existing entries; if every standard step is already there, it reports that nothing needs to change and writes nothing.
+- **Custom** resolutions for `add` are written as `WxH` or `W×H` (for example `2240x1260`). Width and height must be positive even numbers, with the width between 640 and 7680 and the height between 480 and 4320. They are merged with the existing list, deduplicated and sorted by area.
+- **Backups.** Before overwriting or removing an existing override file, DisplayGuard copies the original to `~/Library/Application Support/DisplayGuard/override-backups/DisplayVendorID-<vendor>-DisplayProductID-<product>-<timestamp>.plist`. `--dry-run` makes no backup because it changes nothing.
+- **Writing needs an administrator password.** DisplayGuard asks through the standard macOS authorization dialog. If you cancel, nothing changes.
+- **The write is atomic and confined to the override directory.** The plist is staged in a temporary file inside the monitor's own `DisplayVendorID-<vendor>` directory, never in `/tmp`. It is then set to `root:wheel 644` and moved into place. Vendor and product IDs are validated as hex, and the plist travels as Base64, so nothing from user input reaches the shell. `disable` removes only that model's single `DisplayProductID-<product>` file, never a directory or symlink. This affects **every display of that model**, not just the one you selected.
+- **Use `--dry-run`** with `enable`, `add` or `disable` to print the target path, the resolution list and the plist without writing anything.
+- **Reconnect the display, or sign out and back in**, after any change; macOS only reads overrides when the display is set up.
+
+Once the HiDPI mode exists, the guard keeps the display in it and brings it back when macOS later hides it from the public mode list (see [Hidden HiDPI modes](#architecture--design-notes)). Without an override you can still use DisplayGuard for refresh rate, color encoding and any HiDPI modes macOS already offers.
 
 ## Install & Uninstall
 
@@ -112,7 +133,7 @@ To stop corrections temporarily without quitting, use the guard switch in the pa
 - **One card per external display:**
   - Name, the last 4 characters of the UUID, and a status icon: compliant, deviating, asleep, or not guarded.
   - A compact hint line, shown only when the display deviates from its target (for example `Color: 8-bit YCbCr 4:4:4 Limited → 8-bit RGB Full`).
-  - A resolution menu grouped by HiDPI / 1x. It includes hidden CGS modes (tagged `[hidden]`) and has a "Show All Modes" option.
+  - A resolution row with two menus: the resolution, grouped by HiDPI / 1x, showing common steps by default plus the current and target resolutions, with hidden CGS modes tagged `[hidden]` and a **Show All Modes** option; and a refresh rate menu for that resolution. Changing the resolution keeps the target refresh rate when the new resolution supports it, and otherwise picks the highest one available.
   - A color menu listing the encodings available at the current timing, plus a button that retrains the color link of this display.
 - **Unconfigured displays** offer **Guard Current**, which saves their current state as the target.
 - **Logs:** a collapsible section showing the recent guard log.
@@ -123,7 +144,10 @@ When you pick a mode in the panel, DisplayGuard first saves it as the new target
 **Settings**
 
 - **General:** language (System Default / English / 简体中文 / 日本語), auto guard, and retry delays (comma-separated seconds, validated, with a reset to the defaults).
-- **Displays:** every configured display with its Online / Asleep / Offline status and a target summary. Each display has toggles for retrain on connect and for restoring ColorSync gamma, and a button to remove it from the config.
+- **Displays:** every configured display with its Online / Asleep / Offline status, plus online displays that are not guarded yet (with **Guard Current**).
+  - Online and asleep displays have the same controls as the panel: resolution, refresh rate, color mode and color link retrain. Retrain is disabled while a display is asleep.
+  - Every configured display has toggles for retrain on connect and for restoring ColorSync gamma, and a button to remove it from the config. Offline displays show their target summary.
+  - Online displays have a **HiDPI Override** row: its status (`Active (N modes)` or `Not installed`), **Enable HiDPI**, **Add Custom…** and **Disable**. Disable asks for confirmation and warns that it affects all displays of the same model; the original file is backed up first. After a change, a notice reminds you to reconnect the display or sign out.
 - **Files:** the config and log paths, with buttons to open the raw JSON, reveal the config in Finder, or open the log file.
 
 Every change is written to `config.json` immediately and takes effect without a restart.
@@ -135,12 +159,17 @@ display-guard status [--json] [--config <path>]
 display-guard init   [--force] [--config <path>] [--retrain-uuid <uuid>]...
 display-guard apply  [--retrain] [--uuid <uuid>]... [--dry-run] [--config <path>]
 display-guard daemon [--config <path>] [--verbose]
+display-guard hidpi status  [--json] [--uuid <uuid>]
+display-guard hidpi enable  [--uuid <uuid>] [--dry-run]
+display-guard hidpi add <WxH> [--uuid <uuid>] [--dry-run]
+display-guard hidpi disable [--uuid <uuid>] [--dry-run]
 ```
 
 - `status` lists online external displays: UUID, display ID, logical and pixel size, HiDPI, refresh rate, and the current color mode, bit depth and HDR mode.
 - `init` writes a config from the displays that are currently online. It refuses to overwrite an existing file without `--force`. Every entry gets `RGBFullRange`, 8-bit, SDR and `restoreGamma: true`. `--retrain-uuid` sets `retrainOnConnect: true` for that display, and the display must be online.
 - `apply` runs one pass and does nothing if every display already matches its target. `--retrain` retrains displays that have `retrainOnConnect: true` and forces a gamma restore. `--dry-run` prints the plan without changing anything.
 - `daemon` runs the guard headless in the foreground. This is meant for debugging; the menu bar app is the normal resident guard, and `daemon` exits with status 1 while the app holds `guard.lock`.
+- `hidpi` manages the system display override of the monitor model (see [Built-in HiDPI Override](#built-in-hidpi-override)). Without `--uuid` it applies to every online external display, once per model. `enable`, `add` and `disable` ask for an administrator password unless `--dry-run` is given or there is nothing to change, and they back up an existing override before changing it.
 - Exit codes: `0` means success (displays that are online but asleep are reported as skipped), `1` means at least one display failed, and `2` means a usage error.
 
 The app and the CLI read and write the same `config.json`.
@@ -200,7 +229,7 @@ launchd  (LaunchAgent io.github.xmxm.display-guard, gui/<uid>)
 - **Config hot reload.** Saving from the UI is an atomic write. External edits are picked up by the directory watcher and trigger one extra pass. While the file is invalid, the engine keeps the last valid config and refuses to write, so your edit is never clobbered.
 - **Logging.** ISO 8601 lines go to stdout, which launchd redirects to the log file. The app keeps the last 100 lines in memory for the panel.
 - **Single instance.** `~/.config/display-guard/guard.lock` (`flock`) is shared by the app and `display-guard daemon`.
-- **System overrides.** HiDPI modes for some monitors depend on a display override under `/Library/Displays/Contents/Resources/Overrides/`. DisplayGuard and its scripts only read that directory and never write to it.
+- **System overrides.** HiDPI modes for many monitors depend on a display override under `/Library/Displays/Contents/Resources/Overrides/`. The guard and the install scripts only read that directory. It is written only when you explicitly run `display-guard hidpi enable/add/disable` or use the HiDPI Override buttons in Settings, and each write goes through the macOS administrator prompt.
 - **Offscreen snapshots.** `DisplayGuard --snapshot <dir>` renders the panel and Settings window to PNG files in each language and in light and dark mode. It needs no permissions and does not touch the displays.
 
 ## Troubleshooting
@@ -220,15 +249,16 @@ pgrep -lf 'DisplayGuard|display-guard daemon'                  # there should be
   - A non-zero exit code means it crashed; check the log.
 - **The app does not start or reports a signature error.** Run `codesign --verify --strict /Applications/DisplayGuard.app`, then `scripts/install.sh --skip-build` to reassemble and re-sign it.
 - **`Bootstrap failed: 5`.** The previous instance was still unloading; run the installer again (it already retries a few times). The agent is limited to Aqua sessions, so bootstrapping over SSH also fails.
-- **The target HiDPI mode is missing (`no CG mode matches`).** First check that the display override file still exists. Normally `apply --dry-run` shows `... -> 2560x1440 HiDPI (5120x2880) @75.00Hz [hidden]`. If it still finds no match, a macOS update may have changed the CGS SPI. Replug the cable as a workaround and check `Sources/DisplayGuardCore/CGSModes.swift`.
+- **The target HiDPI mode is missing (`no CG mode matches`).** First run `display-guard hidpi status` to check that the display override still exists and contains the resolution; after `hidpi enable` or `add`, reconnect the display or sign out. Normally `apply --dry-run` shows `... -> 2560x1440 HiDPI (5120x2880) @75.00Hz [hidden]`. If it still finds no match, a macOS update may have changed the CGS SPI. Replug the cable as a workaround and check `Sources/DisplayGuardCore/CGSModes.swift`.
 - **Still YCbCr or washed out.** Compare `colorMode` in `display-guard status` with the target, run `apply --dry-run` to see the plan, then run `apply`. For adapters, enable `retrainOnConnect`.
 - **Two tools fighting over the display.** Make sure Crisp or similar tools are quit or uninstalled. Instances of DisplayGuard 0.2 and later exclude each other through `guard.lock`, but the 0.1 headless daemon does not, which is why the installer stops it.
 - **A config change has no effect.** Look for a parse error in the log. While the file is invalid, the last valid config stays in use.
+- **A HiDPI change has no effect.** macOS only reads overrides when it sets up the display, so reconnect the display or sign out and back in. If the administrator dialog was cancelled, nothing was written; check with `display-guard hidpi status`.
 - **Known limit.** Before login the LaunchAgent is not running, so the login window may still show YCbCr. The display is corrected right after login.
 
 ## Privacy & SPI Disclaimer
 
-DisplayGuard links only system frameworks: CoreGraphics, QuartzCore, AppKit and ColorSync. It requests no TCC permissions, has no entitlements, and sends nothing over the network.
+DisplayGuard links only system frameworks: CoreGraphics, QuartzCore, AppKit and ColorSync. It requests no TCC permissions, has no entitlements, and sends nothing over the network. The only privileged operation is the optional HiDPI override write. It goes through the standard macOS administrator prompt; DisplayGuard installs no privileged helper and has no background root process.
 
 It does use private, undocumented interfaces:
 
@@ -245,4 +275,4 @@ DisplayGuard is released under the [MIT License](LICENSE). Third-party attributi
 
 ## Acknowledgments
 
-- [didriksg/Crisp](https://github.com/didriksg/Crisp) (MIT License): the CGS display-mode struct layout and function signatures used for hidden HiDPI modes are based on its open-source code. Attribution and the copyright notice are kept in `Sources/DisplayGuardCore/CGSModes.swift` and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- [didriksg/Crisp](https://github.com/didriksg/Crisp) (MIT License): the CGS display-mode struct layout and function signatures used for hidden HiDPI modes are based on its open-source code, and the HiDPI override writer follows its approach of staging the file inside the override directory and moving it into place atomically. Attribution and the copyright notice are kept in the source files and in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

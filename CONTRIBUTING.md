@@ -35,5 +35,6 @@ Attach the relevant PNG files to your pull request. Only regenerate `docs/screen
 - Code, comments, log messages and CLI output are in English. User-facing UI strings go through the `L10n` dictionary and need English, Simplified Chinese and Japanese entries.
 - Do not commit real display UUIDs, serial numbers, local paths or logs from your machine. Use placeholder UUIDs such as `00000000-0000-0000-0000-000000000001` in tests, examples and issue reports.
 - Do not add dependencies that need privacy permissions (Accessibility, Screen Recording, Input Monitoring).
+- Test HiDPI override changes with `display-guard hidpi … --dry-run` first. Never run the real `enable`, `add` or `disable` in automated tests: they write to `/Library/Displays/` with administrator rights. Any change to the privileged command must keep its inputs limited to validated hex IDs and Base64 data.
 - Changes to private SPI usage (`CGSModes.swift`, `CADisplay` access) must keep the fallback behavior: a missing symbol or an unexpected layout must result in "no match", never in a wrong mode switch.
 - CI (`swift test`, release build, ShellCheck, plist lint) must pass.

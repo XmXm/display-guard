@@ -88,11 +88,15 @@ struct SettingsView: View {
             }
 
             Section(t[.sectionDisplays]) {
-                if model.configuredDisplays.isEmpty {
+                if model.hidpiNeedsReconnect {
+                    Label(t[.hidpiReconnect], systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
+                }
+                if model.settingsRows.isEmpty {
                     Text(t[.displaysEmpty])
                         .foregroundStyle(.secondary)
                 }
-                ForEach(model.configuredDisplays) { row in
+                ForEach(model.settingsRows) { row in
                     DisplaySettingsRow(row: row, model: model)
                 }
             }
@@ -136,41 +140,147 @@ struct SettingsView: View {
 }
 
 struct DisplaySettingsRow: View {
-    let row: ConfiguredDisplayRow
+    let row: SettingsDisplayRow
     @ObservedObject var model: AppModel
 
     var body: some View {
         let t = model.l10n
-        VStack(alignment: .leading, spacing: 6) {
+        let card = model.card(for: row.uuid)
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.name ?? t[.unknownDisplay])
                     .fontWeight(.semibold)
                 PresenceBadge(presence: row.presence, text: t.presence(row.presence))
                 Spacer()
-                Button(t[.remove], role: .destructive) { model.removeDisplay(uuid: row.uuid) }
-                    .buttonStyle(.borderless)
-                    .help(t[.removeHelp])
+                if row.isConfigured {
+                    Button(t[.remove], role: .destructive) { model.removeDisplay(uuid: row.uuid) }
+                        .buttonStyle(.borderless)
+                        .help(t[.removeHelp])
+                } else if let card {
+                    Button(t[.guardCurrent]) { model.guardCurrentState(card) }
+                        .controlSize(.small)
+                }
             }
             Text(row.uuid)
                 .font(.caption.monospaced())
                 .foregroundStyle(.tertiary)
                 .textSelection(.enabled)
-            Text(row.targetSummary)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            HStack(spacing: 18) {
-                Toggle(t[.retrainOnConnect], isOn: Binding(
-                    get: { row.retrainOnConnect },
-                    set: { model.setRetrainOnConnect($0, uuid: row.uuid) }
-                ))
-                Toggle(t[.restoreGamma], isOn: Binding(
-                    get: { row.restoreGamma },
-                    set: { model.setRestoreGamma($0, uuid: row.uuid) }
-                ))
+
+            if let card, row.isConfigured {
+                DisplayControls(card: card, model: model, labelWidth: 90)
+            } else if let summary = row.targetSummary {
+                Text(summary)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            .toggleStyle(.checkbox)
+
+            if row.isConfigured {
+                HStack(spacing: 18) {
+                    Toggle(t[.retrainOnConnect], isOn: Binding(
+                        get: { row.retrainOnConnect },
+                        set: { model.setRetrainOnConnect($0, uuid: row.uuid) }
+                    ))
+                    Toggle(t[.restoreGamma], isOn: Binding(
+                        get: { row.restoreGamma },
+                        set: { model.setRestoreGamma($0, uuid: row.uuid) }
+                    ))
+                }
+                .toggleStyle(.checkbox)
+            }
+
+            if let card, row.presence != .offline {
+                HiDPIOverrideRow(display: card.display, status: model.hidpi[card.uuid], model: model)
+            }
         }
         .padding(.vertical, 3)
+    }
+}
+
+/// Status of the model's system HiDPI override plus enable / add custom / disable.
+struct HiDPIOverrideRow: View {
+    let display: ExternalDisplay
+    let status: HiDPIOverrideStatus?
+    @ObservedObject var model: AppModel
+    @State private var adding = false
+    @State private var customText = ""
+    @State private var customInvalid = false
+    @State private var confirmDisable = false
+
+    var body: some View {
+        let t = model.l10n
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(t[.hidpiOverride])
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 90, alignment: .leading)
+                Text(statusText(t))
+                    .monospacedDigit()
+                Spacer(minLength: 6)
+                if model.hidpiBusy {
+                    ProgressView().controlSize(.small)
+                }
+                if let status {
+                    if !status.installed {
+                        Button(t[.hidpiEnable]) { model.enableHiDPI(for: display) }
+                    }
+                    Button(t[.hidpiAddCustom]) {
+                        adding.toggle()
+                        customInvalid = false
+                    }
+                    if status.installed {
+                        Button(t[.hidpiDisable], role: .destructive) { confirmDisable = true }
+                    }
+                }
+            }
+            .controlSize(.small)
+            .disabled(model.hidpiBusy)
+
+            if adding {
+                HStack(spacing: 8) {
+                    TextField("", text: $customText, prompt: Text(t[.hidpiPlaceholder]))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .monospacedDigit()
+                        .frame(width: 130)
+                        .onSubmit(add)
+                    Button(t[.hidpiAdd], action: add)
+                        .disabled(customText.isEmpty || model.hidpiBusy)
+                    Button(t[.cancel]) {
+                        adding = false
+                        customText = ""
+                        customInvalid = false
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .controlSize(.small)
+                if customInvalid {
+                    Text(t[.hidpiInvalid])
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .confirmationDialog(t[.hidpiDisableTitle], isPresented: $confirmDisable) {
+            Button(t[.hidpiDisable], role: .destructive) { model.disableHiDPI(for: display) }
+            Button(t[.cancel], role: .cancel) {}
+        } message: {
+            Text(t[.hidpiDisableMessage])
+        }
+    }
+
+    private func statusText(_ t: L10n) -> String {
+        guard let status else { return t[.hidpiUnavailable] }
+        return status.installed ? t.format(.hidpiActive, status.resolutions.count) : t[.hidpiNotInstalled]
+    }
+
+    private func add() {
+        if model.addHiDPI(customText, for: display) {
+            adding = false
+            customText = ""
+            customInvalid = false
+        } else {
+            customInvalid = true
+        }
     }
 }
 

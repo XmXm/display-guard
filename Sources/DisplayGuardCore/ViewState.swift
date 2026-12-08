@@ -102,13 +102,31 @@ public enum RetryDelays {
     }
 }
 
-public struct ModeOption: Identifiable, Equatable {
+/// One resolution (size and scale) in the resolution menu; refresh rates are
+/// chosen separately.
+public struct ResolutionOption: Identifiable, Equatable {
     public var id: String
-    public var mode: DisplayMode
-    /// "2560×1440 · 75Hz"
+    public var width: Int
+    public var height: Int
+    public var isHiDPI: Bool
+    /// "2560×1440"
     public var label: String
+    /// One mode per refresh rate (a public CG mode wins over a hidden duplicate), highest first.
+    public var modes: [DisplayMode]
     public var isCurrent: Bool
     public var isTarget: Bool
+
+    /// Only the CGS mode table offers it.
+    public var isHidden: Bool { modes.allSatisfy(\.isHidden) }
+
+    /// The mode to switch to: the preferred refresh rate when this size has it,
+    /// otherwise the highest available.
+    public func mode(preferring refresh: Double?) -> DisplayMode? {
+        if let refresh, let match = modes.first(where: { ModeMatcher.refreshMatches($0.refreshRate, refresh) }) {
+            return match
+        }
+        return modes.first
+    }
 }
 
 public enum ModeGroupKind: String, Equatable {
@@ -119,45 +137,116 @@ public enum ModeGroupKind: String, Equatable {
 public struct ModeGroup: Identifiable, Equatable {
     public var id: String { kind.rawValue }
     public var kind: ModeGroupKind
-    public var options: [ModeOption]
+    public var options: [ResolutionOption]
 }
 
-/// Resolution menu content: HiDPI then 1x, one entry per size/refresh (a public
-/// CG mode wins over a CGS-hidden duplicate). By default only "common" sizes are
-/// listed: same aspect as the panel, ≥50Hz, not tiny; the current and target
-/// modes are always listed.
+/// Resolution menu content: HiDPI then 1x, one entry per size and scale.
+///
+/// By default only a curated set is listed: sizes at the panel's aspect ratio
+/// (<2%), with a ≥50Hz mode, not tiny, picked near common widths and scale points
+/// (100/90/80/75/67/62.5/50 % of the panel) with neighbours at least 64 pt apart.
+/// The current and target sizes are always listed. `showAll` lists every size.
 public enum ModeGrouping {
+    static let standardWidths = [3840, 3440, 3008, 2560, 2304, 2048, 1920, 1680, 1600, 1440, 1280]
+    static let scalePoints = [1.0, 0.9, 0.8, 0.75, 2.0 / 3.0, 0.625, 0.5]
+    static let minimumGap = 64
+
+    struct SizeKey: Hashable {
+        var width: Int
+        var height: Int
+        var isHiDPI: Bool
+    }
+
     public static func groups(modes: [DisplayMode], current: DisplayMode?, target: DisplayTarget?, showAll: Bool) -> [ModeGroup] {
         let usable = modes.filter { $0.usableForDesktop && $0.width > 0 && $0.height > 0 }
-        let native = usable.max { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }
+        let byKey = Dictionary(grouping: usable) { SizeKey(width: $0.width, height: $0.height, isHiDPI: $0.isHiDPI) }
+        let currentKey = current.map { SizeKey(width: $0.width, height: $0.height, isHiDPI: $0.isHiDPI) }
+        let targetKey = target.map { SizeKey(width: $0.width, height: $0.height, isHiDPI: $0.hidpi) }
+
+        let native = usable.filter { !$0.isHiDPI }.max { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }
+            ?? usable.max { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }
+        let nativeWidth = native?.pixelWidth ?? 0
         let nativeAspect = native.map { Double($0.pixelWidth) / Double($0.pixelHeight) } ?? 0
 
-        func key(_ m: DisplayMode) -> String { "\(m.width)x\(m.height)-\(m.isHiDPI ? 2 : 1)-\(Format.refresh(m.refreshRate))" }
-        func isCurrent(_ m: DisplayMode) -> Bool { current.map { key($0) == key(m) } ?? false }
-        func isTarget(_ m: DisplayMode) -> Bool { target.map { ModeMatcher.matches(m, $0) } ?? false }
-        func isCommon(_ m: DisplayMode) -> Bool {
-            let aspectOK = nativeAspect == 0 || abs(Double(m.width) / Double(m.height) - nativeAspect) / nativeAspect < 0.02
-            return aspectOK && m.refreshRate >= 50 && m.width >= (m.isHiDPI ? 1024 : 1280)
+        func isCommon(_ key: SizeKey) -> Bool {
+            let aspectOK = nativeAspect == 0 || abs(Double(key.width) / Double(key.height) - nativeAspect) / nativeAspect < 0.02
+            let fastEnough = byKey[key]?.contains { $0.refreshRate >= 50 } ?? false
+            return aspectOK && fastEnough && key.width >= (key.isHiDPI ? 1024 : 1280)
         }
-
-        var unique: [String: DisplayMode] = [:]
-        for mode in usable {
-            if let existing = unique[key(mode)], !existing.isHidden || mode.isHidden { continue }
-            unique[key(mode)] = mode
-        }
-        let shown = unique.values.filter { showAll || isCommon($0) || isCurrent($0) || isTarget($0) }
 
         return [ModeGroupKind.hidpi, .standard].compactMap { kind in
-            let options = shown.filter { $0.isHiDPI == (kind == .hidpi) }
-                .sorted { ($0.width, $0.height, $0.refreshRate) > ($1.width, $1.height, $1.refreshRate) }
-                .map { m in
-                    ModeOption(
-                        id: key(m), mode: m,
-                        label: "\(m.width)×\(m.height) · \(Format.refresh(m.refreshRate))Hz",
-                        isCurrent: isCurrent(m), isTarget: isTarget(m)
-                    )
+            let keys = byKey.keys.filter { $0.isHiDPI == (kind == .hidpi) }
+            var shown: Set<SizeKey>
+            if showAll {
+                shown = Set(keys)
+            } else {
+                shown = curated(keys.filter(isCommon), nativeWidth: nativeWidth)
+                for key in [currentKey, targetKey].compactMap({ $0 }) where keys.contains(key) {
+                    shown.insert(key)
                 }
+            }
+            let options = shown.sorted { ($0.width, $0.height) > ($1.width, $1.height) }.map { key in
+                ResolutionOption(
+                    id: "\(key.width)x\(key.height)-\(key.isHiDPI ? 2 : 1)",
+                    width: key.width, height: key.height, isHiDPI: key.isHiDPI,
+                    label: "\(key.width)×\(key.height)",
+                    modes: refreshVariants(byKey[key] ?? []),
+                    isCurrent: key == currentKey, isTarget: key == targetKey
+                )
+            }
             return options.isEmpty ? nil : ModeGroup(kind: kind, options: options)
+        }
+    }
+
+    /// Standard widths first, then scale points of the native width; each anchor
+    /// takes the closest size within 1%, skipping sizes too close to a pick.
+    static func curated(_ keys: [SizeKey], nativeWidth: Int) -> Set<SizeKey> {
+        let anchors = standardWidths + scalePoints.map { Int((Double(nativeWidth) * $0).rounded()) }
+        var picked: [SizeKey] = []
+        for anchor in anchors {
+            guard let best = keys.min(by: { abs($0.width - anchor) < abs($1.width - anchor) }),
+                  abs(best.width - anchor) <= max(16, anchor / 100),
+                  !picked.contains(where: { abs($0.width - best.width) < minimumGap }) else { continue }
+            picked.append(best)
+        }
+        return Set(picked)
+    }
+
+    /// One mode per refresh rate, public before hidden, highest rate first.
+    static func refreshVariants(_ modes: [DisplayMode]) -> [DisplayMode] {
+        var best: [String: DisplayMode] = [:]
+        for mode in modes {
+            let key = Format.refresh(mode.refreshRate)
+            if let existing = best[key], !existing.isHidden || mode.isHidden { continue }
+            best[key] = mode
+        }
+        return best.values.sorted { $0.refreshRate > $1.refreshRate }
+    }
+}
+
+public struct RefreshRateOption: Identifiable, Equatable {
+    public var id: String { label }
+    public var rate: Double
+    /// "75 Hz"
+    public var label: String
+    public var mode: DisplayMode
+    public var isCurrent: Bool
+    public var isTarget: Bool
+}
+
+public enum RefreshRateOptions {
+    /// Refresh rates available at one resolution, highest first.
+    public static func options(for resolution: ResolutionOption?, current: DisplayMode?, target: DisplayTarget?) -> [RefreshRateOption] {
+        guard let resolution else { return [] }
+        return resolution.modes.map { mode in
+            RefreshRateOption(
+                rate: mode.refreshRate,
+                label: "\(Format.refresh(mode.refreshRate)) Hz",
+                mode: mode,
+                isCurrent: current.map { $0.width == mode.width && $0.height == mode.height && $0.isHiDPI == mode.isHiDPI
+                    && Format.refresh($0.refreshRate) == Format.refresh(mode.refreshRate) } ?? false,
+                isTarget: target.map { ModeMatcher.matches(mode, $0) } ?? false
+            )
         }
     }
 }
@@ -232,9 +321,14 @@ public struct DisplayCardState: Identifiable, Equatable {
     public var uuidSuffix: String
     public var health: DisplayHealth
     /// The target (what the menus select), else the live value; nil when unknown.
+    /// "2560×1440 · HiDPI"
     public var modeTitle: String?
+    /// "75Hz"
+    public var refreshTitle: String?
     public var colorTitle: String?
     public var modeGroups: [ModeGroup]
+    /// Rates for the selected (target, else current) resolution.
+    public var refreshOptions: [RefreshRateOption]
     public var colorOptions: [ColorOption]
     public var isConfigured: Bool
 
@@ -266,6 +360,10 @@ public struct DisplayCardState: Identifiable, Equatable {
             health = issues.isEmpty ? .compliant : .mismatch(issues)
         }
 
+        let groups = ModeGrouping.groups(modes: s.modes, current: s.mode, target: target, showAll: showAllModes)
+        let selected = groups.flatMap(\.options).first { target == nil ? $0.isCurrent : $0.isTarget }
+        let sizeTitle: (Int, Int, Bool) -> String = { "\($0)×\($1) · \($2 ? "HiDPI" : "1x")" }
+
         return DisplayCardState(
             uuid: s.display.uuid,
             displayID: s.display.displayID,
@@ -273,9 +371,11 @@ public struct DisplayCardState: Identifiable, Equatable {
             name: target?.name ?? s.display.name,
             uuidSuffix: String(s.display.uuid.suffix(4)),
             health: health,
-            modeTitle: target.map(Format.resolution) ?? s.mode.map(Format.resolution),
+            modeTitle: target.map { sizeTitle($0.width, $0.height, $0.hidpi) } ?? s.mode.map { sizeTitle($0.width, $0.height, $0.isHiDPI) },
+            refreshTitle: (target?.refreshRate ?? s.mode?.refreshRate).map { "\(Format.refresh($0))Hz" },
             colorTitle: target.map(ColorLabel.label) ?? s.color.map(ColorLabel.label),
-            modeGroups: ModeGrouping.groups(modes: s.modes, current: s.mode, target: target, showAll: showAllModes),
+            modeGroups: groups,
+            refreshOptions: RefreshRateOptions.options(for: selected, current: s.mode, target: target),
             colorOptions: ColorOptions.options(current: s.color, modes: s.colorModes, target: target),
             isConfigured: target != nil
         )
@@ -317,29 +417,43 @@ public enum DisplayPresence: Equatable {
     case offline
 }
 
-/// A configured display as listed in Settings, online or not.
-public struct ConfiguredDisplayRow: Identifiable, Equatable {
+/// A display as listed in Settings: every configured display (online or not),
+/// then online displays that are not guarded yet.
+public struct SettingsDisplayRow: Identifiable, Equatable {
     public var id: String { uuid }
     public var uuid: String
+    public var displayID: UInt32?
     public var name: String?
     public var presence: DisplayPresence
-    /// "2560×1440 HiDPI · 75Hz · 8-bit RGB Full"
-    public var targetSummary: String
+    public var isConfigured: Bool
+    /// "2560×1440 HiDPI · 75Hz · 8-bit RGB Full"; nil when not configured.
+    public var targetSummary: String?
     public var retrainOnConnect: Bool
     public var restoreGamma: Bool
 
-    public static func rows(config: DisplayGuardConfig, online: [ExternalDisplay]) -> [ConfiguredDisplayRow] {
-        config.displays.map { target in
+    public static func rows(config: DisplayGuardConfig, online: [ExternalDisplay]) -> [SettingsDisplayRow] {
+        func presence(_ display: ExternalDisplay?) -> DisplayPresence {
+            display.map { $0.isActive ? .online : .asleep } ?? .offline
+        }
+        let configured = config.displays.map { target -> SettingsDisplayRow in
             let display = online.first { $0.uuid.uppercased() == target.key }
-            let presence: DisplayPresence = display.map { $0.isActive ? .online : .asleep } ?? .offline
-            return ConfiguredDisplayRow(
+            return SettingsDisplayRow(
                 uuid: target.uuid,
+                displayID: display?.displayID,
                 name: target.name ?? display?.name,
-                presence: presence,
+                presence: presence(display),
+                isConfigured: true,
                 targetSummary: Format.targetSummary(target),
                 retrainOnConnect: target.retrainOnConnect,
                 restoreGamma: target.restoreGamma
             )
         }
+        let unguarded = online.filter { config.target(forUUID: $0.uuid) == nil }.map { display in
+            SettingsDisplayRow(
+                uuid: display.uuid, displayID: display.displayID, name: display.name, presence: presence(display),
+                isConfigured: false, targetSummary: nil, retrainOnConnect: false, restoreGamma: true
+            )
+        }
+        return configured + unguarded
     }
 }

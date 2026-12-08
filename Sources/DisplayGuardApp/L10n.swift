@@ -24,6 +24,11 @@ enum L10nKey: CaseIterable {
     case displaysEmpty, presenceOnline, presenceAsleep, presenceOffline
     case retrainOnConnect, restoreGamma, remove, removeHelp
     case configFile, logFile, openRawJSON, revealInFinder, openLogFile
+    // Refresh rate and HiDPI override
+    case refreshRate, cancel
+    case hidpiOverride, hidpiActive, hidpiNotInstalled, hidpiUnavailable
+    case hidpiEnable, hidpiAddCustom, hidpiAdd, hidpiDisable, hidpiPlaceholder, hidpiInvalid
+    case hidpiDisableTitle, hidpiDisableMessage, hidpiReconnect
 }
 
 struct L10n {
@@ -120,6 +125,34 @@ struct L10n {
         case .openRawJSON: return ("Open Raw JSON", "打开 JSON", "JSON を開く")
         case .revealInFinder: return ("Reveal in Finder", "在访达中显示", "Finder に表示")
         case .openLogFile: return ("Open Log File", "打开日志文件", "ログファイルを開く")
+        case .refreshRate: return ("Refresh Rate", "刷新率", "リフレッシュレート")
+        case .cancel: return ("Cancel", "取消", "キャンセル")
+        case .hidpiOverride: return ("HiDPI Override", "HiDPI 覆盖", "HiDPI オーバーライド")
+        case .hidpiActive: return ("Active (%d modes)", "已启用（%d 个档位）", "有効（%d モード）")
+        case .hidpiNotInstalled: return ("Not installed", "未安装", "未インストール")
+        case .hidpiUnavailable: return ("Unavailable for this display", "此显示器不支持", "このディスプレイでは使用できません")
+        case .hidpiEnable: return ("Enable HiDPI", "启用 HiDPI", "HiDPI を有効にする")
+        case .hidpiAddCustom: return ("Add Custom…", "添加自定义…", "カスタムを追加…")
+        case .hidpiAdd: return ("Add", "添加", "追加")
+        case .hidpiDisable: return ("Disable", "停用", "無効にする")
+        case .hidpiPlaceholder: return ("e.g. 2240x1260", "如 2240x1260", "例：2240x1260")
+        case .hidpiInvalid: return ("Enter an even size such as 2240x1260 (width 640–7680, height 480–4320).",
+                                    "请输入偶数尺寸，如 2240x1260（宽 640–7680，高 480–4320）。",
+                                    "2240x1260 のような偶数サイズを入力してください（幅 640〜7680、高さ 480〜4320）。")
+        case .hidpiDisableTitle: return ("Remove the HiDPI override for all displays of this model?",
+                                         "移除此型号所有显示器的 HiDPI 覆盖？",
+                                         "このモデルのすべてのディスプレイの HiDPI オーバーライドを削除しますか？")
+        case .hidpiDisableMessage: return ("This affects every display of the same model: after they reconnect, the extra HiDPI modes are gone. "
+                                           + "Other models are not affected. The current file is backed up automatically to "
+                                           + "~/Library/Application Support/DisplayGuard/override-backups, and you can enable HiDPI again at any time.",
+                                           "此操作会影响同一型号的所有显示器：重新连接后，额外的 HiDPI 档位将消失，其他型号不受影响。"
+                                           + "当前文件会自动备份到 ~/Library/Application Support/DisplayGuard/override-backups，之后也可以随时重新启用 HiDPI。",
+                                           "同じモデルのすべてのディスプレイに影響します。再接続すると追加の HiDPI モードは使えなくなります。"
+                                           + "ほかのモデルには影響しません。現在のファイルは ~/Library/Application Support/DisplayGuard/override-backups に"
+                                           + "自動でバックアップされ、いつでも HiDPI を再度有効にできます。")
+        case .hidpiReconnect: return ("Reconnecting the display or signing out is required for macOS to load updated HiDPI modes.",
+                                      "需要重新连接显示器或注销，macOS 才会加载更新后的 HiDPI 档位。",
+                                      "更新した HiDPI モードを macOS に読み込ませるには、ディスプレイの再接続またはログアウトが必要です。")
         }
     }
 }

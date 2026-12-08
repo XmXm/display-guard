@@ -13,7 +13,9 @@ enum PanelSnapshot {
         NSApp.setActivationPolicy(.prohibited)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let models = Dictionary(uniqueKeysWithValues: [AppLanguage.en, .zhHans, .ja].map { ($0, AppModel(engine: SampleBackend.engine(language: $0))) })
+        let models = Dictionary(uniqueKeysWithValues: [AppLanguage.en, .zhHans, .ja].map { language in
+            (language, AppModel(engine: SampleBackend.engine(language: language), hidpiStatus: SampleBackend.hidpiStatus, hidpiRunner: SampleBackend.ReadOnlyRunner()))
+        })
         let jobs: [(String, AppLanguage, NSAppearance.Name, Bool)] = [
             ("panel-en-light", .en, .aqua, false),
             ("panel-zh-light", .zhHans, .aqua, false),
@@ -26,7 +28,7 @@ enum PanelSnapshot {
         for (name, language, appearance, settings) in jobs {
             guard let model = models[language] else { continue }
             let view: AnyView = settings
-                ? AnyView(SettingsView(model: model).frame(height: 780))
+                ? AnyView(SettingsView(model: model).frame(height: 1050))
                 : AnyView(PanelView(model: model, logsInitiallyExpanded: true))
             write(view, appearance: appearance, to: directory.appendingPathComponent("\(name).png"))
         }
@@ -74,13 +76,34 @@ private final class SampleBackend: DisplayBackend {
         )
     }
 
-    private let modes = [
-        DisplayMode(width: 2560, height: 1440, pixelWidth: 5120, pixelHeight: 2880, refreshRate: 75, ioModeID: 212),
-        DisplayMode(width: 2560, height: 1440, pixelWidth: 5120, pixelHeight: 2880, refreshRate: 60, ioModeID: 213, isHidden: true),
-        DisplayMode(width: 1920, height: 1080, pixelWidth: 3840, pixelHeight: 2160, refreshRate: 75, ioModeID: 150),
-        DisplayMode(width: 2560, height: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 75, ioModeID: 202),
-        DisplayMode(width: 2560, height: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 60, ioModeID: 203),
-    ]
+    struct ReadOnlyRunner: PrivilegedRunner {
+        func run(script: String) throws { throw HiDPIOverrideError.failed("sample is read-only") }
+    }
+
+    /// Display 1's model has an override with 81 sizes; display 2's has none.
+    static func hidpiStatus(_ display: ExternalDisplay) -> HiDPIOverrideStatus? {
+        let target = HiDPIOverrideTarget(vendorID: 0x1234, productID: display.displayID == 1 ? 0xABCD : 0xABCE)
+        guard display.displayID == 1 else { return HiDPIOverrideStatus(target: target, installed: false, entryCount: 0, resolutions: []) }
+        let sizes = (0...80).map { LogicalResolution(width: 2560 - $0 * 16, height: 1440 - $0 * 9) }
+        return HiDPIOverrideStatus(target: target, installed: true, entryCount: sizes.count, resolutions: sizes)
+    }
+
+    /// Like a 2560×1440 panel with a dense override: HiDPI every 16 pt at 75 Hz
+    /// (plus a hidden 60 Hz twin of the native size) and a few 1x modes.
+    private let modes: [DisplayMode] = {
+        var modes = (0...80).map { step in
+            DisplayMode(width: 2560 - step * 16, height: 1440 - step * 9, pixelWidth: 5120 - step * 32, pixelHeight: 2880 - step * 18,
+                        refreshRate: 75, ioModeID: Int32(212 - step))
+        }
+        modes.append(DisplayMode(width: 2560, height: 1440, pixelWidth: 5120, pixelHeight: 2880, refreshRate: 60, ioModeID: 213, isHidden: true))
+        modes += [
+            DisplayMode(width: 2560, height: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 75, ioModeID: 1202),
+            DisplayMode(width: 2560, height: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 60, ioModeID: 1203),
+            DisplayMode(width: 1920, height: 1080, pixelWidth: 1920, pixelHeight: 1080, refreshRate: 60, ioModeID: 1100),
+            DisplayMode(width: 1280, height: 720, pixelWidth: 1280, pixelHeight: 720, refreshRate: 60, ioModeID: 1020),
+        ]
+        return modes
+    }()
     private let rgb = ColorMode(id: 1, width: 2560, height: 1440, refreshRate: 74.97, bitDepth: 8, colorMode: "RGBFullRange", hdrMode: "SDR")
     private let ycbcr = ColorMode(id: 2, width: 2560, height: 1440, refreshRate: 74.97, bitDepth: 8, colorMode: "YCbCr444LimitedRange", hdrMode: "SDR")
 

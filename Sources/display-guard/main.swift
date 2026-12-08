@@ -2,7 +2,7 @@ import AppKit
 import DisplayGuardCore
 import Foundation
 
-let version = "0.3.0"
+let version = "0.4.0"
 
 let usage = """
 display-guard \(version) — keep external displays at their HiDPI mode, refresh rate,
@@ -13,6 +13,14 @@ USAGE:
   display-guard init   [--force] [--config <path>] [--retrain-uuid <uuid>]...
   display-guard apply  [--retrain] [--uuid <uuid>]... [--dry-run] [--config <path>]
   display-guard daemon [--config <path>] [--verbose]
+  display-guard hidpi status  [--json] [--uuid <uuid>]
+  display-guard hidpi enable  [--uuid <uuid>] [--dry-run]
+  display-guard hidpi add <WxH> [--uuid <uuid>] [--dry-run]
+  display-guard hidpi disable [--uuid <uuid>] [--dry-run]
+
+hidpi edits the system HiDPI override for the display model in
+/Library/Displays/Contents/Resources/Overrides (asks for an administrator
+password; reconnect the display or sign out for macOS to load the change).
 
 Default config: ~/.config/display-guard/config.json
 """
@@ -21,6 +29,7 @@ struct Options {
     var command = ""
     var flags = Set<String>()
     var values: [String: [String]] = [:]
+    var positionals: [String] = []
 
     func value(_ name: String) -> String? { values[name]?.last }
     func has(_ flag: String) -> Bool { flags.contains(flag) }
@@ -32,12 +41,14 @@ func parse(_ args: [String]) throws -> Options {
         "init": ["--config", "--retrain-uuid"],
         "apply": ["--config", "--uuid"],
         "daemon": ["--config"],
+        "hidpi": ["--uuid"],
     ]
     let flagOptions: [String: Set<String>] = [
         "status": ["--json"],
         "init": ["--force"],
         "apply": ["--retrain", "--dry-run"],
         "daemon": ["--verbose"],
+        "hidpi": ["--json", "--dry-run"],
     ]
     var options = Options()
     guard let command = args.first else { throw DisplayGuardError.usage("missing command") }
@@ -52,6 +63,9 @@ func parse(_ args: [String]) throws -> Options {
             i += 2
         } else if flagOptions[command]!.contains(arg) {
             options.flags.insert(arg)
+            i += 1
+        } else if command == "hidpi" && !arg.hasPrefix("--") {
+            options.positionals.append(arg)
             i += 1
         } else {
             throw DisplayGuardError.usage("unknown option '\(arg)' for \(command)")
@@ -266,6 +280,142 @@ func daemon(_ options: Options) throws -> Never {
     exit(0)
 }
 
+// MARK: hidpi
+
+struct HiDPIStatusEntry: Encodable {
+    var uuid: String
+    var displayID: UInt32
+    var name: String?
+    var vendor: String
+    var product: String
+    var path: String
+    var installed: Bool
+    var entryCount: Int
+    var resolutions: [String]
+}
+
+func hidpi(_ options: Options) throws -> Int32 {
+    guard let sub = options.positionals.first else { throw DisplayGuardError.usage("hidpi needs status, enable, add or disable") }
+    let backend = SystemDisplayBackend()
+    var displays = backend.externalDisplays()
+    if let raw = options.values["--uuid"] {
+        let wanted = try normalizedUUIDs(raw)
+        displays = displays.filter { wanted.contains($0.uuid.uppercased()) }
+        if displays.isEmpty { throw DisplayGuardError.usage("--uuid matches no online external display") }
+    }
+    if displays.isEmpty { throw DisplayGuardError.backend("no external displays online") }
+    let targets: [(ExternalDisplay, HiDPIOverrideTarget)] = displays.compactMap { display in
+        HiDPIOverrideTarget.forDisplay(display.displayID).map { (display, $0) }
+    }
+
+    switch sub {
+    case "status":
+        guard options.positionals.count == 1 else { throw DisplayGuardError.usage("hidpi status takes no arguments") }
+        let entries = try targets.map { display, target -> HiDPIStatusEntry in
+            let status = try HiDPIOverride.status(for: target)
+            return HiDPIStatusEntry(
+                uuid: display.uuid, displayID: display.displayID, name: display.name,
+                vendor: target.vendorHex, product: target.productHex, path: target.fileURL.path,
+                installed: status.installed, entryCount: status.entryCount,
+                resolutions: status.resolutions.map { "\($0.width)x\($0.height)" }
+            )
+        }
+        if options.has("--json") {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            print(String(decoding: try encoder.encode(entries), as: UTF8.self))
+            return 0
+        }
+        for e in entries {
+            print("\(e.uuid)  id=\(e.displayID)  \(e.name ?? "unknown")  vendor \(e.vendor) product \(e.product)")
+            print("  path:     \(e.path)")
+            if e.installed {
+                let sizes = e.resolutions.count > 6 ? "\(e.resolutions.prefix(3).joined(separator: ", ")) … \(e.resolutions.suffix(2).joined(separator: ", "))"
+                    : e.resolutions.joined(separator: ", ")
+                print("  override: installed, \(e.entryCount) entries, \(e.resolutions.count) HiDPI sizes (\(sizes))")
+            } else {
+                print("  override: not installed")
+            }
+        }
+        return 0
+
+    case "enable", "add", "disable":
+        var custom: LogicalResolution?
+        if sub == "add" {
+            guard options.positionals.count == 2 else { throw DisplayGuardError.usage("hidpi add needs one WxH, e.g. 2240x1260") }
+            do {
+                custom = try LogicalResolution.parse(options.positionals[1])
+            } catch {
+                throw DisplayGuardError.usage("\(error)")
+            }
+        } else if options.positionals.count != 1 {
+            throw DisplayGuardError.usage("hidpi \(sub) takes no arguments")
+        }
+        // Displays of the same model share one override file: plan each file once.
+        var seen = Set<HiDPIOverrideTarget>()
+        var changed = false
+        for (display, target) in targets where seen.insert(target).inserted {
+            let status = try HiDPIOverride.status(for: target)
+            let plan: HiDPIOverridePlan
+            switch sub {
+            case "disable":
+                guard status.installed else {
+                    print("\(target.fileURL.path): no override installed, nothing to remove")
+                    continue
+                }
+                plan = try HiDPIOverride.planRemove(target: target)
+            case "add":
+                plan = try HiDPIOverride.planInstall(target: target, adding: [custom!])
+            default:
+                plan = try HiDPIOverride.planEnable(target: target, modes: backend.availableModes(of: display.displayID))
+                if status.installed {
+                    print("\(target.fileURL.path): override exists (\(status.resolutions.count) HiDPI sizes); standard sizes are merged in, existing entries kept")
+                }
+            }
+            if plan.action == .install && plan.added.isEmpty {
+                print("\(target.fileURL.path): already offers \(plan.resolutions.count) HiDPI sizes including the requested ones, nothing to do")
+                continue
+            }
+            printPlan(plan, dryRun: options.has("--dry-run"))
+            if options.has("--dry-run") { continue }
+            do {
+                if let backup = try HiDPIOverride.execute(plan) {
+                    print("backup: \(backup.path)")
+                }
+                changed = true
+                print("done: \(plan.action == .install ? "installed" : "removed") \(target.fileURL.path)")
+            } catch HiDPIOverrideError.cancelled {
+                print("cancelled: administrator authorization was not given")
+                return 1
+            }
+        }
+        if changed {
+            print("Reconnect the display or sign out for macOS to load the updated HiDPI modes.")
+        }
+        return 0
+
+    default:
+        throw DisplayGuardError.usage("unknown hidpi command '\(sub)'")
+    }
+}
+
+func printPlan(_ plan: HiDPIOverridePlan, dryRun: Bool) {
+    let verb = plan.action == .install ? "install" : "remove"
+    print("\(dryRun ? "dry-run: would " : "")\(verb) \(plan.target.fileURL.path)")
+    if plan.action == .install {
+        print("  HiDPI sizes: \(plan.resolutions.count) total, \(plan.added.count) new: \(plan.added.map(\.description).joined(separator: ", "))")
+    }
+    guard dryRun else { return }
+    if let xml = plan.plistXML {
+        print("  plist:")
+        print(xml.split(separator: "\n").map { "    \($0)" }.joined(separator: "\n"))
+    }
+    let payload = plan.plistXML.map { Data($0.utf8).base64EncodedString() }
+    let script = payload.map { plan.script.replacingOccurrences(of: $0, with: "<base64 plist, \($0.count) chars>") } ?? plan.script
+    print("  script (run as root):")
+    print("    " + script.replacingOccurrences(of: "; ", with: "\n    "))
+}
+
 // MARK: entry
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -286,6 +436,7 @@ do {
     case "init": code = try initConfig(options)
     case "apply": code = try apply(options)
     case "daemon": try daemon(options)
+    case "hidpi": code = try hidpi(options)
     default: code = 2
     }
     exit(code)

@@ -43,36 +43,75 @@ final class ViewStateTests: XCTestCase {
     private let hidden60 = DisplayMode(width: 2560, height: 1440, pixelWidth: 5120, pixelHeight: 2880, refreshRate: 60, ioModeID: 213, isHidden: true)
     private let unusable = DisplayMode(width: 1280, height: 720, pixelWidth: 1280, pixelHeight: 720, refreshRate: 60, ioModeID: 252, usableForDesktop: false)
 
-    func testModeGroupingDefaultShowsCommonSameAspectModes() {
+    func testResolutionsAreDedupedAcrossRefreshRates() {
         let modes = Fixture.modes + [odd, low, hiddenDuplicate, hidden60, unusable]
         let groups = ModeGrouping.groups(modes: modes, current: Fixture.hidpi75, target: Fixture.target(), showAll: false)
         XCTAssertEqual(groups.map(\.kind), [.hidpi, .standard])
-        XCTAssertEqual(groups[0].options.map(\.label), ["2560×1440 · 75Hz", "2560×1440 · 60Hz", "1280×720 · 75Hz"])
-        XCTAssertEqual(groups[1].options.map(\.label), ["2560×1440 · 75Hz", "2560×1440 · 60Hz"])
+        XCTAssertEqual(groups[0].options.map(\.label), ["2560×1440", "1280×720"])
+        XCTAssertEqual(groups[1].options.map(\.label), ["2560×1440"], "75, 60 and 30 Hz collapse into one entry")
 
         let top = groups[0].options[0]
-        XCTAssertFalse(top.mode.isHidden, "public mode wins over a hidden duplicate")
         XCTAssertTrue(top.isCurrent)
         XCTAssertTrue(top.isTarget)
-        XCTAssertTrue(groups[0].options[1].mode.isHidden, "hidden-only modes are offered")
+        XCTAssertFalse(top.isHidden)
+        XCTAssertEqual(top.modes.map(\.refreshRate), [75, 60], "one mode per rate, highest first")
+        XCTAssertFalse(top.modes[0].isHidden, "public mode wins over a hidden duplicate")
+        XCTAssertTrue(top.modes[1].isHidden, "hidden-only rates are offered")
     }
 
-    func testModeGroupingShowAllAddsOddAspectAndLowRefresh() {
+    func testShowAllListsEverySizeOnce() {
         let all = ModeGrouping.groups(modes: Fixture.modes + [odd, low, unusable], current: Fixture.hidpi75, target: nil, showAll: true)
         let labels = all.flatMap { $0.options.map(\.label) }
-        XCTAssertTrue(labels.contains("1280×1024 · 75Hz"))
-        XCTAssertTrue(labels.contains("2560×1440 · 30Hz"))
-        XCTAssertFalse(labels.contains("1280×720 · 60Hz"), "unusable modes never listed")
+        XCTAssertEqual(labels, ["2560×1440", "1280×720", "2560×1440", "1280×1024"])
+        XCTAssertFalse(all[1].options.contains { $0.width == 1280 && $0.height == 720 }, "unusable modes never listed")
     }
 
-    func testModeGroupingAlwaysListsCurrentAndTarget() {
+    /// A 2560×1440 panel whose override offers a HiDPI size every 16 pt (81 sizes).
+    private var dense: [DisplayMode] {
+        (0...80).map { step in
+            DisplayMode(width: 2560 - step * 16, height: 1440 - step * 9, pixelWidth: 5120 - step * 32, pixelHeight: 2880 - step * 18,
+                        refreshRate: 75, ioModeID: Int32(1000 + step))
+        } + [Fixture.native75, Fixture.native60]
+    }
+
+    func testDefaultListIsCuratedFromDenseOverride() {
+        let groups = ModeGrouping.groups(modes: dense, current: dense[0], target: Fixture.target(), showAll: false)
+        XCTAssertEqual(groups[0].options.map(\.label),
+                       ["2560×1440", "2304×1296", "2048×1152", "1920×1080", "1680×945", "1600×900", "1440×810", "1280×720"])
+        let widths = groups[0].options.map(\.width)
+        XCTAssertTrue(zip(widths, widths.dropFirst()).allSatisfy { $0 - $1 >= 64 }, "no near-duplicate neighbours")
+
+        let all = ModeGrouping.groups(modes: dense, current: dense[0], target: nil, showAll: true)
+        XCTAssertEqual(all[0].options.count, 81)
+    }
+
+    func testCuratedListKeepsCurrentAndTarget() {
+        let current = dense[1] // 2544×1431, an uncommon size
         var target = Fixture.target()
-        target.width = 1280
-        target.height = 1024
-        target.hidpi = false
-        let options = ModeGrouping.groups(modes: Fixture.modes + [odd, low], current: low, target: target, showAll: false).flatMap(\.options)
-        XCTAssertTrue(options.contains { $0.mode == odd && $0.isTarget })
-        XCTAssertTrue(options.contains { $0.mode == low && $0.isCurrent })
+        target.width = 2224
+        target.height = 1251
+        let labels = ModeGrouping.groups(modes: dense, current: current, target: target, showAll: false)[0].options.map(\.label)
+        XCTAssertTrue(labels.contains("2544×1431"))
+        XCTAssertTrue(labels.contains("2224×1251"))
+        XCTAssertEqual(labels.count, 10)
+    }
+
+    func testResolutionOptionPicksRefreshRate() throws {
+        let option = try XCTUnwrap(ModeGrouping.groups(modes: Fixture.modes + [hidden60], current: nil, target: nil, showAll: true)[0].options.first)
+        XCTAssertEqual(option.mode(preferring: 60), hidden60, "keeps the requested rate when offered")
+        XCTAssertEqual(option.mode(preferring: 59.94), hidden60, "fractional rates match")
+        XCTAssertEqual(option.mode(preferring: 144), Fixture.hidpi75, "otherwise the highest rate")
+        XCTAssertEqual(option.mode(preferring: nil), Fixture.hidpi75)
+    }
+
+    func testRefreshRateOptions() throws {
+        let groups = ModeGrouping.groups(modes: Fixture.modes, current: Fixture.native60, target: Fixture.target(), showAll: true)
+        let native = try XCTUnwrap(groups[1].options.first)
+        let rates = RefreshRateOptions.options(for: native, current: Fixture.native60, target: nil)
+        XCTAssertEqual(rates.map(\.label), ["75 Hz", "60 Hz"])
+        XCTAssertEqual(rates.map(\.isCurrent), [false, true])
+        XCTAssertEqual(rates[0].mode, Fixture.native75)
+        XCTAssertEqual(RefreshRateOptions.options(for: nil, current: nil, target: nil), [])
     }
 
     func testColorOptionsAtCurrentTiming() {
@@ -96,8 +135,11 @@ final class ViewStateTests: XCTestCase {
         XCTAssertEqual(card.health, .compliant)
         XCTAssertEqual(card.name, "direct")
         XCTAssertEqual(card.uuidSuffix, "A175")
-        XCTAssertEqual(card.modeTitle, "2560×1440 · HiDPI · 75Hz")
+        XCTAssertEqual(card.modeTitle, "2560×1440 · HiDPI")
+        XCTAssertEqual(card.refreshTitle, "75Hz")
         XCTAssertEqual(card.colorTitle, "8-bit RGB Full")
+        XCTAssertEqual(card.refreshOptions.map(\.label), ["75 Hz"], "rates of the target resolution")
+        XCTAssertTrue(card.refreshOptions[0].isTarget)
         XCTAssertTrue(card.isConfigured)
     }
 
@@ -107,7 +149,7 @@ final class ViewStateTests: XCTestCase {
             .resolution(current: "2560×1440 · 1x · 60Hz", target: "2560×1440 · HiDPI · 75Hz"),
             .color(current: "8-bit YCbCr 4:4:4 Limited", target: "8-bit RGB Full"),
         ]))
-        XCTAssertEqual(card.modeTitle, "2560×1440 · HiDPI · 75Hz", "menus show the target")
+        XCTAssertEqual(card.modeTitle, "2560×1440 · HiDPI", "menus show the target")
 
         let colorOnly = DisplayCardState.make(snapshot(color: Fixture.ycbcr75), showAllModes: false)
         XCTAssertEqual(colorOnly.health, .mismatch([.color(current: "8-bit YCbCr 4:4:4 Limited", target: "8-bit RGB Full")]))
@@ -120,7 +162,8 @@ final class ViewStateTests: XCTestCase {
         let unconfigured = DisplayCardState.make(snapshot(target: nil), showAllModes: false)
         XCTAssertEqual(unconfigured.health, .unconfigured)
         XCTAssertEqual(unconfigured.name, "DELL S2721DS")
-        XCTAssertEqual(unconfigured.modeTitle, "2560×1440 · HiDPI · 75Hz")
+        XCTAssertEqual(unconfigured.modeTitle, "2560×1440 · HiDPI")
+        XCTAssertEqual(unconfigured.refreshTitle, "75Hz")
         XCTAssertFalse(unconfigured.isConfigured)
 
         let asleep = DisplayCardState.make(snapshot(mode: Fixture.native60, color: Fixture.ycbcr60, active: false), showAllModes: false)
@@ -149,7 +192,7 @@ final class ViewStateTests: XCTestCase {
         XCTAssertEqual(PanelStatus.paused.symbol, "pause.rectangle")
     }
 
-    func testConfiguredDisplayRowsShowPresence() {
+    func testSettingsRowsListConfiguredThenUnguardedDisplays() {
         var offline = Fixture.target(Fixture.adapterUUID, retrain: true)
         offline.name = nil
         let third = DisplayTarget(uuid: "11111111-2222-3333-4444-555555555555", width: 1920, height: 1080, hidpi: false, refreshRate: 60)
@@ -157,9 +200,14 @@ final class ViewStateTests: XCTestCase {
         let online = [
             ExternalDisplay(displayID: 1, uuid: Fixture.directUUID, name: "Dell", isActive: true),
             ExternalDisplay(displayID: 2, uuid: Fixture.adapterUUID.lowercased(), name: "Dell adapter", isActive: false),
+            ExternalDisplay(displayID: 7, uuid: "22222222-3333-4444-5555-666666666666", name: "Spare", isActive: true),
         ]
-        let rows = ConfiguredDisplayRow.rows(config: config, online: online)
-        XCTAssertEqual(rows.map(\.presence), [.online, .asleep, .offline])
+        let rows = SettingsDisplayRow.rows(config: config, online: online)
+        XCTAssertEqual(rows.map(\.presence), [.online, .asleep, .offline, .online])
+        XCTAssertEqual(rows.map(\.isConfigured), [true, true, true, false])
+        XCTAssertEqual(rows.map(\.displayID), [1, 2, nil, 7])
+        XCTAssertNil(rows[3].targetSummary)
+        XCTAssertEqual(rows[3].name, "Spare")
         XCTAssertEqual(rows[0].name, "direct")
         XCTAssertEqual(rows[1].name, "Dell adapter", "falls back to the system name")
         XCTAssertTrue(rows[1].retrainOnConnect)

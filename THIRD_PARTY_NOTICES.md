@@ -6,8 +6,10 @@ DisplayGuard is released under the [MIT License](LICENSE). It includes material 
 
 - Project: [didriksg/Crisp](https://github.com/didriksg/Crisp)
 - License: MIT
-- Used in: `Sources/DisplayGuardCore/CGSModes.swift`
-- What was used: the memory layout (field offsets) of the CGS display mode description struct, and the signatures of the private CoreGraphics functions `CGSGetNumberOfDisplayModes`, `CGSGetDisplayModeDescriptionOfLength` and `CGSConfigureDisplayMode`, as published in Crisp's `Crisp/Crisp-Bridging-Header.h` and `Crisp/Models/DisplayMode.swift`. DisplayGuard uses them to enumerate and switch hidden HiDPI display modes. No other Crisp code is included.
+- Used in:
+  - `Sources/DisplayGuardCore/CGSModes.swift`: the memory layout (field offsets) of the CGS display mode description struct, and the signatures of the private CoreGraphics functions `CGSGetNumberOfDisplayModes`, `CGSGetDisplayModeDescriptionOfLength` and `CGSConfigureDisplayMode`, as published in Crisp's `Crisp/Crisp-Bridging-Header.h` and `Crisp/Models/DisplayMode.swift`. DisplayGuard uses them to enumerate and switch hidden HiDPI display modes.
+  - `Sources/DisplayGuardCore/HiDPIOverride.swift`: the approach for safely writing a display override, as published in Crisp's `Crisp/Models/HiDPIOverrideCommand.swift`. A single authorized shell command receives only validated hex display identifiers and Base64-encoded plist bytes, stages the file with `mktemp` inside the target `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-<vendor>/` directory (not `/tmp`), and moves it into place atomically.
+- No other Crisp code is included.
 
 ```
 MIT License
