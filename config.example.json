@@ -1,0 +1,37 @@
+{
+  "language": "system",
+  "guardEnabled": true,
+  "retryDelaysSeconds": [
+    1.5,
+    4.0,
+    8.0
+  ],
+  "displays": [
+    {
+      "uuid": "00000000-0000-0000-0000-000000000001",
+      "name": "External Display (HDMI)",
+      "width": 2560,
+      "height": 1440,
+      "hidpi": true,
+      "refreshRate": 75,
+      "colorMode": "RGBFullRange",
+      "bitDepth": 8,
+      "hdrMode": "SDR",
+      "restoreGamma": true,
+      "retrainOnConnect": false
+    },
+    {
+      "uuid": "00000000-0000-0000-0000-000000000002",
+      "name": "External Display (USB-C to HDMI adapter)",
+      "width": 2560,
+      "height": 1440,
+      "hidpi": true,
+      "refreshRate": 75,
+      "colorMode": "RGBFullRange",
+      "bitDepth": 8,
+      "hdrMode": "SDR",
+      "restoreGamma": true,
+      "retrainOnConnect": true
+    }
+  ]
+}

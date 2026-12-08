@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.xmxm.display-guard</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>io.github.xmxm.display-guard</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Applications/DisplayGuard.app/Contents/MacOS/DisplayGuard</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Relaunch only after a crash (non-zero exit); Quit from the menu exits 0 and stays quit -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/display-guard.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/display-guard.log</string>
+</dict>
+</plist>

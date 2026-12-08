@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: swift --version
+
+      - name: Test
+        run: swift test
+
+      - name: Build release
+        run: swift build -c release
+
+      - name: Check shell scripts
+        run: |
+          command -v shellcheck >/dev/null || brew install shellcheck
+          bash -n scripts/*.sh
+          shellcheck -x scripts/*.sh
+
+      - name: Lint plists
+        run: plutil -lint app/Info.plist launchd/io.github.xmxm.display-guard.plist.template
