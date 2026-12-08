@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release, e.g. v0.4.0
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Toolchain
+        run: swift --version
+
+      - name: Test
+        run: swift test
+
+      - name: Package
+        run: ./scripts/package-release.sh --version "$TAG" --out-dir dist
+
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          cat > dist/release-notes.md <<NOTES
+          DisplayGuard keeps external displays at the resolution, refresh rate and color encoding you chose (HiDPI, RGB full range, 8-bit SDR) and restores them after reconnects, sleep/wake and reboots. It lives in the menu bar and needs no privacy permissions.
+
+          **Highlights**
+          - Menu bar panel and native Settings window: resolution, separate refresh rate, color mode and color link retrain per display
+          - Restores hidden HiDPI modes and \`RGBFullRange\` automatically after hotplug and wake
+          - Built-in HiDPI override: enable standard HiDPI steps or add custom HiDPI resolutions (asks for an administrator password; backs up any existing override)
+          - English, Simplified Chinese and Japanese UI
+
+          **Requirements:** macOS 14 or later on Apple silicon.
+
+          ### Install the prebuilt app
+          1. Download \`DisplayGuard-${TAG}-macos-arm64.dmg\` and drag **DisplayGuard** into **Applications**, or unzip \`DisplayGuard-${TAG}-macos-arm64.zip\` (which also contains the \`display-guard\` CLI).
+          2. The app is ad-hoc signed, not notarized (the project has no Apple Developer ID), so Gatekeeper blocks the downloaded copy. Clear the quarantine flag once:
+             \`\`\`
+             xattr -dr com.apple.quarantine /Applications/DisplayGuard.app
+             \`\`\`
+          3. Open DisplayGuard, then click **Guard Current** on each display you want to keep in its current mode.
+          4. To start it at login, add DisplayGuard in **System Settings → General → Login Items**.
+
+          Verify the downloads with \`shasum -a 256 -c SHA256SUMS.txt\`.
+
+          ### Build from source
+          \`./scripts/install.sh\` builds the app and CLI on your Mac and also installs a LaunchAgent that starts DisplayGuard at login and restarts it after a crash. See the [README](https://github.com/${GITHUB_REPOSITORY}#quick-start).
+          NOTES
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          assets=(dist/*.dmg dist/*.zip dist/SHA256SUMS.txt)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --verify-tag \
+              --title "DisplayGuard $TAG" \
+              --notes-file dist/release-notes.md \
+              --generate-notes
+          fi

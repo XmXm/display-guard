@@ -44,6 +44,23 @@ Existing tools reapply settings when you open them, but they miss hotplug timing
 
 ## Quick Start
 
+### Option 1: Download Prebuilt App (macOS 14+ Apple Silicon)
+
+1. Download the latest `DisplayGuard-<version>-macos-arm64.dmg` from [Releases](https://github.com/XmXm/display-guard/releases/latest) and drag **DisplayGuard** into **Applications**. Alternatively, download the `.zip`, which also contains the `display-guard` CLI.
+2. The app is ad-hoc signed and not notarized (the project has no Apple Developer ID), so Gatekeeper blocks a downloaded copy. Clear the quarantine flag once:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/DisplayGuard.app
+   ```
+
+   If you use the CLI from the zip, clear its flag too (`xattr -d com.apple.quarantine display-guard`) and move it somewhere on your `PATH`, such as `~/.local/bin`.
+3. Open DisplayGuard. Click **Guard Current** on each display that is already in the mode you want; you can change targets later from the panel or Settings.
+4. To start DisplayGuard at login, add it in **System Settings → General → Login Items**.
+
+You can check the downloads against `SHA256SUMS.txt` from the same release with `shasum -a 256 -c SHA256SUMS.txt`.
+
+### Option 2: Build & Install from Source (includes LaunchAgent + CLI)
+
 Requirements: macOS 14 or later (tested on Apple silicon) and a Swift toolchain (Xcode or the Command Line Tools).
 
 ```bash
@@ -52,9 +69,11 @@ cd display-guard
 scripts/install.sh
 ```
 
-This builds both executables, installs `/Applications/DisplayGuard.app` and `~/.local/bin/display-guard`, creates a config from the displays that are currently connected, and starts the LaunchAgent. The DisplayGuard icon then appears in the menu bar.
+This builds both executables, installs `/Applications/DisplayGuard.app` and `~/.local/bin/display-guard`, creates a config from the displays that are currently connected, and starts a LaunchAgent. The LaunchAgent starts DisplayGuard at login and restarts it after a crash, so you do not need a Login Items entry. A locally built app has no quarantine flag, so Gatekeeper does not block it.
 
 Set each display to the mode you want in System Settings before the first install, because `init` records whatever mode each display is in at that moment. You can change the targets later from the panel.
+
+If you switch from the prebuilt app to a source install, remove DisplayGuard from Login Items first. Otherwise it is started twice at login; the second copy exits because of the single-instance lock, so this is harmless but untidy.
 
 ## Built-in HiDPI Override
 
@@ -109,9 +128,12 @@ You can run `install.sh` from any directory, and running it again is safe:
 
 ### Signing & Gatekeeper
 
-DisplayGuard is not distributed as a notarized download; the project has no Apple Developer ID. The recommended way to install is to build from source with `scripts/install.sh`. The script ad-hoc signs the app on your Mac (`codesign --sign -`). Because the app is built locally and never downloaded, it carries no quarantine attribute, so Gatekeeper does not block it.
+DisplayGuard is not notarized; the project has no Apple Developer ID. Both the release assets and local builds are ad-hoc signed (`codesign --sign -`).
 
-If you copy a built `DisplayGuard.app` to another Mac, Gatekeeper will treat it as an app from an unidentified developer. Building from source on that Mac avoids this.
+- **Release downloads** (`.dmg` / `.zip`, built by the [Release workflow](.github/workflows/release.yml) from the tagged source on GitHub Actions) carry the quarantine flag, so Gatekeeper blocks them until you run `xattr -dr com.apple.quarantine /Applications/DisplayGuard.app`.
+- **Source installs** with `scripts/install.sh` are built on your Mac and never downloaded, so they carry no quarantine flag and Gatekeeper does not block them.
+
+To release a new version, bump `CFBundleShortVersionString` in `app/Info.plist` and the CLI version, then push a matching tag such as `v0.4.0`. `scripts/package-release.sh` refuses to package if the tag and the versions disagree.
 
 ### Launch and quit behavior
 
