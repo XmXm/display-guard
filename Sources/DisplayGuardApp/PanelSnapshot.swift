@@ -84,17 +84,26 @@ private final class SampleBackend: DisplayBackend {
     static func hidpiStatus(_ display: ExternalDisplay) -> HiDPIOverrideStatus? {
         let target = HiDPIOverrideTarget(vendorID: 0x1234, productID: display.displayID == 1 ? 0xABCD : 0xABCE)
         guard display.displayID == 1 else { return HiDPIOverrideStatus(target: target, installed: false, entryCount: 0, resolutions: []) }
-        let sizes = (0...80).map { LogicalResolution(width: 2560 - $0 * 16, height: 1440 - $0 * 9) }
+        let sizes: [LogicalResolution] = (0...80).map { (step: Int) -> LogicalResolution in
+            let mode = denseHiDPIMode(step: step)
+            return LogicalResolution(width: mode.width, height: mode.height)
+        }
         return HiDPIOverrideStatus(target: target, installed: true, entryCount: sizes.count, resolutions: sizes)
     }
 
     /// Like a 2560×1440 panel with a dense override: HiDPI every 16 pt at 75 Hz
     /// (plus a hidden 60 Hz twin of the native size) and a few 1x modes.
+    /// Step 0 is 2560×1440 (5120×2880 backing); each step is 16×9 pt smaller.
+    /// Kept as separate typed lets so older compilers type-check it quickly.
+    static func denseHiDPIMode(step: Int) -> DisplayMode {
+        let width: Int = 2560 - 16 * step
+        let height: Int = 1440 - 9 * step
+        let id: Int32 = Int32(212 - step)
+        return DisplayMode(width: width, height: height, pixelWidth: 2 * width, pixelHeight: 2 * height, refreshRate: 75, ioModeID: id)
+    }
+
     private let modes: [DisplayMode] = {
-        var modes = (0...80).map { step in
-            DisplayMode(width: 2560 - step * 16, height: 1440 - step * 9, pixelWidth: 5120 - step * 32, pixelHeight: 2880 - step * 18,
-                        refreshRate: 75, ioModeID: Int32(212 - step))
-        }
+        var modes: [DisplayMode] = (0...80).map { (step: Int) -> DisplayMode in denseHiDPIMode(step: step) }
         modes.append(DisplayMode(width: 2560, height: 1440, pixelWidth: 5120, pixelHeight: 2880, refreshRate: 60, ioModeID: 213, isHidden: true))
         modes += [
             DisplayMode(width: 2560, height: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 75, ioModeID: 1202),

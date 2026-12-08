@@ -68,10 +68,13 @@ final class ViewStateTests: XCTestCase {
 
     /// A 2560×1440 panel whose override offers a HiDPI size every 16 pt (81 sizes).
     private var dense: [DisplayMode] {
-        (0...80).map { step in
-            DisplayMode(width: 2560 - step * 16, height: 1440 - step * 9, pixelWidth: 5120 - step * 32, pixelHeight: 2880 - step * 18,
-                        refreshRate: 75, ioModeID: Int32(1000 + step))
-        } + [Fixture.native75, Fixture.native60]
+        let hidpi: [DisplayMode] = (0...80).map { (step: Int) -> DisplayMode in
+            let width: Int = 2560 - 16 * step
+            let height: Int = 1440 - 9 * step
+            let id: Int32 = Int32(1000 + step)
+            return DisplayMode(width: width, height: height, pixelWidth: 2 * width, pixelHeight: 2 * height, refreshRate: 75, ioModeID: id)
+        }
+        return hidpi + [Fixture.native75, Fixture.native60]
     }
 
     func testDefaultListIsCuratedFromDenseOverride() {
