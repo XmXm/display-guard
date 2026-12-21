@@ -78,6 +78,8 @@ struct PanelView: View {
             .padding(.vertical, 8)
         }
         .frame(width: 330)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { model.refresh() }
     }
 }

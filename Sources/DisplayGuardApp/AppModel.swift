@@ -26,6 +26,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var hidpiNeedsReconnect = false
 
     let engine: DisplayGuardEngine
+    var onDismissPanel: (() -> Void)?
     private let preferredLanguages: () -> [String]
     private let hidpiStatus: (ExternalDisplay) -> HiDPIOverrideStatus?
     private let hidpiRunner: PrivilegedRunner
@@ -178,10 +179,12 @@ final class AppModel: ObservableObject {
     }
 
     func openSettings() {
+        onDismissPanel?()
         SettingsWindowController.shared.show(model: self)
     }
 
     func openLog() {
+        onDismissPanel?()
         let url = Self.logFileURL
         if FileManager.default.fileExists(atPath: url.path) {
             NSWorkspace.shared.open(url)

@@ -1,18 +1,60 @@
 import AppKit
 import DisplayGuardCore
-import SwiftUI
 
-struct DisplayGuardMenuApp: App {
-    @StateObject private var model = AppModel.live()
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var model: AppModel?
+    private var panelController: MenuBarPanelController?
 
-    var body: some Scene {
-        MenuBarExtra {
-            PanelView(model: model)
-        } label: {
-            Image(systemName: model.status.symbol)
-                .accessibilityLabel("DisplayGuard: \(model.l10n.status(model.status))")
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMainMenu()
+        let model = AppModel.live()
+        self.model = model
+        self.panelController = MenuBarPanelController(model: model)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        panelController?.invalidate()
+        model?.engine.stop()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            panelController?.open()
         }
-        .menuBarExtraStyle(.window)
+        return true
+    }
+
+    /// Provides standard Cmd+C/V/X/A/Z/W/Q responder actions for Settings fields
+    /// and selectable log text when running without a SwiftUI `App` scene.
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit DisplayGuard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+
+        NSApp.mainMenu = mainMenu
     }
 }
 
@@ -48,5 +90,8 @@ if let index = arguments.firstIndex(of: "--snapshot") {
 
 guard SingleInstance.claim() else { exit(0) }
 setvbuf(stdout, nil, _IOLBF, 0)
-NSApplication.shared.setActivationPolicy(.accessory)
-DisplayGuardMenuApp.main()
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let delegate = MainActor.assumeIsolated { AppDelegate() }
+app.delegate = delegate
+app.run()
